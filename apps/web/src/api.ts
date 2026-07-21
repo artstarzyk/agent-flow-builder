@@ -1,5 +1,7 @@
 import {
+  FaqDocumentSchema,
   FlowDocumentSchema,
+  type FaqDocument,
   type FlowDocument,
 } from "@agent-flow-builder/shared";
 
@@ -21,6 +23,25 @@ export async function saveFlow(flow: FlowDocument): Promise<SaveResult> {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(flow),
+  });
+  if (res.ok) return { ok: true, errors: [] };
+  const body = (await res.json().catch(() => ({}))) as { errors?: string[] };
+  return { ok: false, errors: body.errors ?? [`Save failed: ${res.status}`] };
+}
+
+/** Fetch the global FAQ knowledge base from the server. */
+export async function fetchFaq(): Promise<FaqDocument> {
+  const res = await fetch("/faq");
+  if (!res.ok) throw new Error(`GET /faq failed: ${res.status}`);
+  return FaqDocumentSchema.parse(await res.json());
+}
+
+/** Persist the global FAQ KB. Server-side validation errors are returned, not thrown. */
+export async function saveFaq(faq: FaqDocument): Promise<SaveResult> {
+  const res = await fetch("/faq", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(faq),
   });
   if (res.ok) return { ok: true, errors: [] };
   const body = (await res.json().catch(() => ({}))) as { errors?: string[] };

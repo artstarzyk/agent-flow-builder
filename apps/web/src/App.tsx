@@ -15,6 +15,7 @@ import { fetchFlow, saveFlow } from "./api.js";
 import { FlowCanvas } from "./FlowCanvas.js";
 import { Inspector } from "./Inspector.js";
 import { ChatDrawer } from "./ChatDrawer.js";
+import { FaqPanel } from "./FaqPanel.js";
 import { toFlowDocument, toReactFlow, type EditorNode } from "./flow-model.js";
 
 export function App() {
@@ -50,6 +51,7 @@ function Editor({ initialFlow }: { initialFlow: FlowDocument }) {
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
 
   const [chatOpen, setChatOpen] = useState(false);
+  const [faqOpen, setFaqOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveErrors, setSaveErrors] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
@@ -101,6 +103,22 @@ function Editor({ initialFlow }: { initialFlow: FlowDocument }) {
         nodeType: "classify",
         text: "",
         labels: ["intent_a", "intent_b"],
+        isStart: false,
+        isActive: false,
+      },
+    });
+  };
+
+  const handleAddAnswerNode = () => {
+    const id = `node-${Date.now()}`;
+    addNode({
+      id,
+      type: "answer",
+      position: { x: 120 + nodes.length * 40, y: 120 + nodes.length * 40 },
+      data: {
+        nodeType: "answer",
+        text: "",
+        labels: [],
         isStart: false,
         isActive: false,
       },
@@ -170,12 +188,20 @@ function Editor({ initialFlow }: { initialFlow: FlowDocument }) {
         <h1 className="text-sm font-semibold text-slate-800">
           agent-flow-builder
         </h1>
-        <button
-          className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-500"
-          onClick={() => setChatOpen((o) => !o)}
-        >
-          {chatOpen ? "Hide chat" : "Open chat"}
-        </button>
+        <div className="flex gap-2">
+          <button
+            className="rounded border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            onClick={() => setFaqOpen((o) => !o)}
+          >
+            {faqOpen ? "Hide FAQ" : "FAQ"}
+          </button>
+          <button
+            className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-500"
+            onClick={() => setChatOpen((o) => !o)}
+          >
+            {chatOpen ? "Hide chat" : "Open chat"}
+          </button>
+        </div>
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -200,11 +226,14 @@ function Editor({ initialFlow }: { initialFlow: FlowDocument }) {
           onDeleteNode={handleDeleteNode}
           onAddNode={handleAddNode}
           onAddClassifyNode={handleAddClassifyNode}
+          onAddAnswerNode={handleAddAnswerNode}
           onSave={handleSave}
           saving={saving}
           saveErrors={saveErrors}
           saved={saved}
         />
+
+        <FaqPanel open={faqOpen} onClose={() => setFaqOpen(false)} />
 
         <ChatDrawer
           open={chatOpen}

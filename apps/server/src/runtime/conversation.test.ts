@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { FlowDocument, ServerFrame } from "@agent-flow-builder/shared";
+import type {
+  FaqDocument,
+  FlowDocument,
+  ServerFrame,
+} from "@agent-flow-builder/shared";
 import { MockLlmProvider } from "../llm/provider.js";
 import { createConversation } from "./conversation.js";
 
@@ -43,6 +47,43 @@ function driveThroughClassify(
         !sent &&
         frame.type === "node_transition" &&
         frame.nodeId === classifyNodeId
+      ) {
+        sent = true;
+        conversation.send({ type: "user_message", text: userText });
+      }
+      if (frame.type === "conversation_end" || frame.type === "error") {
+        resolve(frames);
+      }
+    });
+  });
+}
+
+/**
+ * Drive a flow that pauses on a wait-for-input node (Classify or Answer): send
+ * `userText` the moment that node becomes active, passing a FAQ KB through to
+ * the conversation, then collect frames until it ends.
+ */
+function driveThroughWait(
+  flow: FlowDocument,
+  waitNodeId: string,
+  userText: string,
+  faq?: FaqDocument,
+): Promise<ServerFrame[]> {
+  return new Promise((resolve) => {
+    const frames: ServerFrame[] = [];
+    const conversation = createConversation({
+      id: "test",
+      flow,
+      llm: new MockLlmProvider(),
+      faq,
+    });
+    let sent = false;
+    conversation.subscribe((frame) => {
+      frames.push(frame);
+      if (
+        !sent &&
+        frame.type === "node_transition" &&
+        frame.nodeId === waitNodeId
       ) {
         sent = true;
         conversation.send({ type: "user_message", text: userText });
@@ -189,5 +230,71 @@ describe("createConversation (Classify routing)", () => {
     flow.edges = flow.edges.filter((e) => e.id !== "e2");
     const frames = await driveThroughClassify(flow, "c", "a billing question");
     expect(transitionsOf(frames)).toEqual(["greet", "c", "human"]);
+  });
+});
+
+describe("createConversation (Answer node)", () => {
+  const faq: FaqDocument = {
+    entries: [
+      {
+        id: "faq-refund",
+        question: "How do I get a refund?",
+        answer: "Refunds land in 5–7 business days.",
+      },
+      {
+        id: "faq-hours",
+        question: "What are your support hours?",
+        answer: "Mon–Fri, 9am–6pm.",
+      },
+    ],
+  };
+
+  // Message → Answer → (terminal) Message.
+  function faqFlow(): FlowDocument {
+    return {
+      id: "f",
+      name: "f",
+      startNodeId: "greet",
+      nodes: [
+        { id: "greet", type: "message", position: { x: 0, y: 0 }, data: { text: "Ask me anything" } },
+        { id: "ans", type: "answer", position: { x: 0, y: 0 }, data: {} },
+        { id: "bye", type: "message", position: { x: 0, y: 0 }, data: { text: "Anything else?" } },
+      ],
+      edges: [
+        { id: "e0", source: "greet", target: "ans" },
+        { id: "e1", source: "ans", target: "bye" },
+      ],
+    };
+  }
+
+  it("waits for a question, drafts a KB-grounded reply, then advances", async () => {
+    const frames = await driveThroughWait(
+      faqFlow(),
+      "ans",
+      "I need a refund on my order",
+      faq,
+    );
+    expect(transitionsOf(frames)).toEqual(["greet", "ans", "bye"]);
+    // The reply is grounded in the matching KB entry's answer.
+    expect(botTextFrom(frames, "ans")).toBe(
+      "Based on our FAQ: Refunds land in 5–7 business days.",
+    );
+    // It emits a message-end for the answer and advances to the next node.
+    expect(
+      frames.some((f) => f.type === "bot_message_end" && f.nodeId === "ans"),
+    ).toBe(true);
+    expect(frames.at(-1)?.type).toBe("conversation_end");
+  });
+
+  it("says so plainly when nothing in the KB matches", async () => {
+    const frames = await driveThroughWait(
+      faqFlow(),
+      "ans",
+      "Do you ship to Antarctica?",
+      faq,
+    );
+    expect(botTextFrom(frames, "ans")).toBe(
+      'I couldn\'t find anything about "Do you ship to Antarctica?" in our knowledge base.',
+    );
   });
 });

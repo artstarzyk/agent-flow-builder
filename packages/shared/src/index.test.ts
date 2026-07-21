@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   ClientFrameSchema,
+  FaqDocumentSchema,
+  faqToContext,
   FlowDocumentSchema,
   ServerFrameSchema,
   SHARED_PACKAGE_NAME,
+  type FaqDocument,
   type FlowDocument,
 } from "./index.js";
 
@@ -125,6 +128,76 @@ describe("Classify node schema", () => {
       ],
     };
     expect(FlowDocumentSchema.safeParse(bad).success).toBe(false);
+  });
+});
+
+const answerFlow: FlowDocument = {
+  id: "flow-3",
+  name: "FAQ answering",
+  startNodeId: "ask",
+  nodes: [
+    {
+      id: "ask",
+      type: "answer",
+      position: { x: 0, y: 0 },
+      data: {},
+    },
+    { id: "bye", type: "message", position: { x: 0, y: 120 }, data: { text: "Bye" } },
+  ],
+  edges: [{ id: "e0", source: "ask", target: "bye" }],
+};
+
+describe("Answer node schema", () => {
+  it("round-trips an answer flow losslessly", () => {
+    const parsed = FlowDocumentSchema.parse(answerFlow);
+    const roundTripped = FlowDocumentSchema.parse(
+      JSON.parse(JSON.stringify(parsed)),
+    );
+    expect(roundTripped).toEqual(answerFlow);
+  });
+
+  it("allows an answer node to be terminal (no outgoing edge)", () => {
+    const terminal: FlowDocument = {
+      ...answerFlow,
+      nodes: [answerFlow.nodes[0]!],
+      edges: [],
+    };
+    expect(FlowDocumentSchema.safeParse(terminal).success).toBe(true);
+  });
+});
+
+const sampleFaq: FaqDocument = {
+  entries: [
+    { id: "faq-1", question: "How do I get a refund?", answer: "Visit Billing." },
+    { id: "faq-2", question: "Reset password?", answer: "Use the reset link." },
+  ],
+};
+
+describe("FaqDocument schema", () => {
+  it("round-trips a FAQ document losslessly", () => {
+    const parsed = FaqDocumentSchema.parse(sampleFaq);
+    const roundTripped = FaqDocumentSchema.parse(
+      JSON.parse(JSON.stringify(parsed)),
+    );
+    expect(roundTripped).toEqual(sampleFaq);
+  });
+
+  it("accepts an empty knowledge base", () => {
+    expect(FaqDocumentSchema.safeParse({ entries: [] }).success).toBe(true);
+  });
+
+  it("rejects an entry with an empty question or answer", () => {
+    const bad = {
+      entries: [{ id: "faq-1", question: "", answer: "x" }],
+    };
+    expect(FaqDocumentSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it("renders entries as Q/A context blocks", () => {
+    expect(faqToContext(sampleFaq)).toBe(
+      "Q: How do I get a refund?\nA: Visit Billing.\n\n" +
+        "Q: Reset password?\nA: Use the reset link.",
+    );
   });
 });
 

@@ -10,6 +10,11 @@ export function classifyRunState(nodeId: string): string {
   return `${nodeId}::classify`;
 }
 
+/** Suffix for an Answer node's synthetic "drafting the reply" state. */
+export function answerRunState(nodeId: string): string {
+  return `${nodeId}::answer`;
+}
+
 /** Entry action that emits a node-transition frame (drives active-node highlight). */
 export interface EmitTransitionAction {
   type: "emitTransition";
@@ -62,8 +67,10 @@ export interface CompiledFlow {
  * outgoing edge. A Classify node waits for one user message, then invokes
  * `runNode` (which returns the classified label) and routes to the edge whose
  * label matches — falling through to the mandatory fallback edge when nothing
- * matches. Any node with no outgoing edge routes to {@link DONE_STATE} (any node
- * type may be terminal). Pure and side-effect free.
+ * matches. An Answer node also waits for one user message, then drafts a reply
+ * from the FAQ KB and auto-advances along its single edge. Any node with no
+ * outgoing edge routes to {@link DONE_STATE} (any node type may be terminal).
+ * Pure and side-effect free.
  */
 export function compileFlow(flow: FlowDocument): CompiledFlow {
   const states: Record<string, CompiledState> = {};
@@ -102,6 +109,29 @@ export function compileFlow(flow: FlowDocument): CompiledFlow {
           src: "runNode",
           input: { node },
           onDone: routes,
+          onError: { target: ERROR_STATE },
+        },
+      };
+      continue;
+    }
+
+    if (node.type === "answer") {
+      // Like Classify, an Answer node waits for exactly one user message (the
+      // question) before running. Unlike Classify, it then auto-advances along
+      // its single outgoing edge — no guarded routing. The waiting state's entry
+      // action highlights the node while it waits; the run state drafts and
+      // streams the reply.
+      const runState = answerRunState(node.id);
+      const target = outgoing[0]?.target ?? DONE_STATE;
+      states[node.id] = {
+        entry: { type: "emitTransition", params: { nodeId: node.id } },
+        on: { USER_MESSAGE: { target: runState } },
+      };
+      states[runState] = {
+        invoke: {
+          src: "runNode",
+          input: { node },
+          onDone: { target },
           onError: { target: ERROR_STATE },
         },
       };

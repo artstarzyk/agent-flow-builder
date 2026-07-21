@@ -4,11 +4,13 @@ import {
   fromPromise,
   type AnyActorRef,
 } from "xstate";
-import type {
-  ClientFrame,
-  FlowDocument,
-  FlowNode,
-  ServerFrame,
+import {
+  faqToContext,
+  type ClientFrame,
+  type FaqDocument,
+  type FlowDocument,
+  type FlowNode,
+  type ServerFrame,
 } from "@agent-flow-builder/shared";
 import type { LlmProvider } from "../llm/provider.js";
 import { compileFlow, ERROR_STATE } from "./compile.js";
@@ -24,6 +26,8 @@ function tokenize(text: string): string[] {
 interface ConversationState {
   /** Text of the most recent user message, consumed by wait-for-input nodes. */
   lastMessage: string;
+  /** Snapshot of the global FAQ KB as LLM context, for Answer nodes. */
+  knowledgeBase: string;
 }
 
 /**
@@ -55,6 +59,18 @@ async function runNode(
         labels: node.data.labels,
       });
     }
+    case "answer": {
+      // Also already highlighted by the waiting state. Draft a reply from the
+      // whole FAQ KB and stream it, then auto-advance along the single edge.
+      for await (const token of llm.answer({
+        question: state.lastMessage,
+        knowledgeBase: state.knowledgeBase,
+      })) {
+        emit({ type: "bot_token", nodeId: node.id, token });
+      }
+      emit({ type: "bot_message_end", nodeId: node.id });
+      return undefined;
+    }
   }
 }
 
@@ -77,6 +93,8 @@ export function createConversation(opts: {
   id: string;
   flow: FlowDocument;
   llm: LlmProvider;
+  /** Snapshot of the global FAQ KB, passed to Answer nodes as LLM context. */
+  faq?: FaqDocument;
 }): Conversation {
   const listeners = new Set<EmitFn>();
   // Frames emitted before the first subscriber attaches are buffered and
@@ -91,7 +109,10 @@ export function createConversation(opts: {
   };
 
   const config = compileFlow(opts.flow);
-  const state: ConversationState = { lastMessage: "" };
+  const state: ConversationState = {
+    lastMessage: "",
+    knowledgeBase: opts.faq ? faqToContext(opts.faq) : "",
+  };
 
   const machine = createMachine(
     // The compiled config is structurally an XState machine config, but its

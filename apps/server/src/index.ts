@@ -3,11 +3,12 @@ import Fastify from "fastify";
 import websocket from "@fastify/websocket";
 import {
   ClientFrameSchema,
+  FaqDocumentSchema,
   FlowDocumentSchema,
   findFlowStructureErrors,
   type FlowDocument,
 } from "@agent-flow-builder/shared";
-import { FlowStore } from "./store.js";
+import { FaqStore, FlowStore } from "./store.js";
 import { MockLlmProvider, type LlmProvider } from "./llm/provider.js";
 import {
   createConversation,
@@ -16,12 +17,14 @@ import {
 
 export interface BuildAppDeps {
   store?: FlowStore;
+  faqStore?: FaqStore;
   llm?: LlmProvider;
 }
 
 /** Assemble the Fastify app (exported so tests can build it without listening). */
 export async function buildApp(deps: BuildAppDeps = {}) {
   const store = deps.store ?? new FlowStore();
+  const faqStore = deps.faqStore ?? new FaqStore();
   const llm = deps.llm ?? new MockLlmProvider();
 
   const app = Fastify({ logger: true });
@@ -50,6 +53,19 @@ export async function buildApp(deps: BuildAppDeps = {}) {
     return reply.status(200).send(parsed.data);
   });
 
+  app.get("/faq", async () => faqStore.get());
+
+  app.put("/faq", async (request, reply) => {
+    const parsed = FaqDocumentSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ errors: parsed.error.issues.map((i) => i.message) });
+    }
+    faqStore.set(parsed.data);
+    return reply.status(200).send(parsed.data);
+  });
+
   app.post("/conversations", async (_request, reply) => {
     const id = randomUUID();
     pendingFlows.set(id, store.get());
@@ -65,7 +81,12 @@ export async function buildApp(deps: BuildAppDeps = {}) {
       const flow = pendingFlows.get(id) ?? store.get();
       pendingFlows.delete(id);
 
-      const conversation = createConversation({ id, flow, llm });
+      const conversation = createConversation({
+        id,
+        flow,
+        llm,
+        faq: faqStore.get(),
+      });
       active.set(id, conversation);
 
       // Subscribe before the actor's first async tick so no frames are missed.

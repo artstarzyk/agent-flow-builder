@@ -5,7 +5,7 @@ import { z } from "zod";
  * waits for one user message and routes on the classified intent. Later tickets
  * extend this union with answer/escalate.
  */
-export const NodeTypeSchema = z.enum(["message", "classify"]);
+export const NodeTypeSchema = z.enum(["message", "classify", "answer"]);
 export type NodeType = z.infer<typeof NodeTypeSchema>;
 
 /** Canvas position for a node, as stored/round-tripped by the editor. */
@@ -35,6 +35,16 @@ export const ClassifyNodeDataSchema = z.object({
 export type ClassifyNodeData = z.infer<typeof ClassifyNodeDataSchema>;
 
 /**
+ * Config for an Answer node. The node waits for one user question, then drafts a
+ * reply from the global FAQ knowledge base (passed as LLM context) and advances
+ * along its single outgoing edge. The KB is app-global, not per-node, so the
+ * node itself carries no configuration — the empty object keeps it a first-class
+ * member of the discriminated union and leaves room for future per-node options.
+ */
+export const AnswerNodeDataSchema = z.object({});
+export type AnswerNodeData = z.infer<typeof AnswerNodeDataSchema>;
+
+/**
  * A flow node. Discriminated union on `type` so future node types can be added
  * without changing the surrounding graph schema.
  */
@@ -50,6 +60,12 @@ export const FlowNodeSchema = z.discriminatedUnion("type", [
     type: z.literal("classify"),
     position: PositionSchema,
     data: ClassifyNodeDataSchema,
+  }),
+  z.object({
+    id: z.string().min(1),
+    type: z.literal("answer"),
+    position: PositionSchema,
+    data: AnswerNodeDataSchema,
   }),
 ]);
 export type FlowNode = z.infer<typeof FlowNodeSchema>;
@@ -154,4 +170,35 @@ export function findFlowStructureErrors(flow: FlowDocument): string[] {
   }
 
   return errors;
+}
+
+/**
+ * One entry in the global FAQ knowledge base: a question and its canonical
+ * answer. `id` is stable across edits so the editor can key list rows.
+ */
+export const FaqEntrySchema = z.object({
+  id: z.string().min(1),
+  question: z.string().min(1, "Question is required"),
+  answer: z.string().min(1, "Answer is required"),
+});
+export type FaqEntry = z.infer<typeof FaqEntrySchema>;
+
+/**
+ * The global FAQ knowledge base: app-wide (not per-flow), small enough to pass
+ * to the LLM wholesale with no retrieval step. Full-document read/write only.
+ */
+export const FaqDocumentSchema = z.object({
+  entries: z.array(FaqEntrySchema),
+});
+export type FaqDocument = z.infer<typeof FaqDocumentSchema>;
+
+/**
+ * Render the whole KB into the plain-text block an Answer node passes to the LLM
+ * as grounding context. Each entry becomes a `Q:`/`A:` pair; the format is
+ * stable so `MockLlmProvider` can parse it back deterministically.
+ */
+export function faqToContext(faq: FaqDocument): string {
+  return faq.entries
+    .map((entry) => `Q: ${entry.question}\nA: ${entry.answer}`)
+    .join("\n\n");
 }

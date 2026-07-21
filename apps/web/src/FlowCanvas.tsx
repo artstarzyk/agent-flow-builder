@@ -52,6 +52,24 @@ function MessageNode({ data, selected }: NodeProps<EditorNode>) {
   );
 }
 
+function AnswerNode({ data, selected }: NodeProps<EditorNode>) {
+  // Waits for one user question, drafts a reply from the global FAQ KB, then
+  // advances along its single outgoing edge — so plain target/source handles.
+  return (
+    <div
+      className={`rounded-lg border-2 bg-white px-3 py-2 shadow-sm min-w-[160px] max-w-[220px] ${nodeBorder(data.isActive, selected)}`}
+    >
+      <Handle type="target" position={Position.Top} />
+      <div className="mb-1 flex items-center gap-2">
+        <TypeBadge label="Answer" />
+        {data.isStart && <StartBadge />}
+      </div>
+      <p className="text-xs text-slate-500">Answers from the FAQ knowledge base</p>
+      <Handle type="source" position={Position.Bottom} />
+    </div>
+  );
+}
+
 function ClassifyNode({ data, selected }: NodeProps<EditorNode>) {
   // One source handle per intent label, plus a distinct fallback handle. The
   // edge dragged from a handle records which branch it routes (via sourceHandle).
@@ -107,7 +125,7 @@ export interface FlowCanvasProps {
 
 export function FlowCanvas(props: FlowCanvasProps) {
   const nodeTypes = useMemo<NodeTypes>(
-    () => ({ message: MessageNode, classify: ClassifyNode }),
+    () => ({ message: MessageNode, classify: ClassifyNode, answer: AnswerNode }),
     [],
   );
 

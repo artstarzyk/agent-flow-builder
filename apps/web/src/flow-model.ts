@@ -1,5 +1,9 @@
 import type { Edge, Node } from "@xyflow/react";
-import type { FlowDocument, NodeType } from "@agent-flow-builder/shared";
+import type {
+  FlowDocument,
+  FlowNode,
+  NodeType,
+} from "@agent-flow-builder/shared";
 
 /**
  * Data carried by a React Flow node in the editor. A single flat shape holds
@@ -66,21 +70,27 @@ export function toFlowDocument(opts: {
     id: opts.id,
     name: opts.name,
     startNodeId: opts.startNodeId,
-    nodes: opts.nodes.map((node) =>
-      node.data.nodeType === "classify"
-        ? {
+    nodes: opts.nodes.map((node): FlowNode => {
+      const position = { x: node.position.x, y: node.position.y };
+      switch (node.data.nodeType) {
+        case "classify":
+          return {
             id: node.id,
             type: "classify",
-            position: { x: node.position.x, y: node.position.y },
+            position,
             data: { labels: node.data.labels },
-          }
-        : {
+          };
+        case "answer":
+          return { id: node.id, type: "answer", position, data: {} };
+        default:
+          return {
             id: node.id,
             type: "message",
-            position: { x: node.position.x, y: node.position.y },
+            position,
             data: { text: node.data.text },
-          },
-    ),
+          };
+      }
+    }),
     edges: opts.edges.map((edge) => {
       const base = { id: edge.id, source: edge.source, target: edge.target };
       const handle = edge.sourceHandle ?? undefined;

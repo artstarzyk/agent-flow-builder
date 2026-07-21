@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FlowDocument } from "@agent-flow-builder/shared";
 import {
+  answerRunState,
   classifyRunState,
   compileFlow,
   DONE_STATE,
@@ -17,6 +18,10 @@ function classifyNode(
   labels: string[],
 ): FlowDocument["nodes"][number] {
   return { id, type: "classify", position: { x: 0, y: 0 }, data: { labels } };
+}
+
+function answerNode(id: string): FlowDocument["nodes"][number] {
+  return { id, type: "answer", position: { x: 0, y: 0 }, data: {} };
 }
 
 /** Narrow a possibly-array `onDone` to a single transition. */
@@ -87,6 +92,47 @@ describe("compileFlow", () => {
     };
     const compiled = compileFlow(flow);
     expect(compiled.states["a"]?.invoke?.onError.target).toBe(ERROR_STATE);
+  });
+
+  describe("answer nodes", () => {
+    it("waits for a user message, then runs and auto-advances on its single edge", () => {
+      const flow: FlowDocument = {
+        id: "f",
+        name: "f",
+        startNodeId: "ask",
+        nodes: [answerNode("ask"), messageNode("bye", "Bye")],
+        edges: [{ id: "e", source: "ask", target: "bye" }],
+      };
+      const compiled = compileFlow(flow);
+
+      // The waiting state highlights itself on entry and does not invoke — it
+      // only transitions once the user's question arrives.
+      const waiting = compiled.states["ask"];
+      expect(waiting?.invoke).toBeUndefined();
+      expect(waiting?.entry).toEqual({
+        type: "emitTransition",
+        params: { nodeId: "ask" },
+      });
+      expect(waiting?.on?.USER_MESSAGE.target).toBe(answerRunState("ask"));
+
+      // The run state drafts the reply, then auto-advances (single transition).
+      const run = compiled.states[answerRunState("ask")];
+      expect(run?.invoke?.src).toBe("runNode");
+      expect(single(run!.invoke!.onDone).target).toBe("bye");
+      expect(run?.invoke?.onError.target).toBe(ERROR_STATE);
+    });
+
+    it("routes a terminal answer node to the done state", () => {
+      const flow: FlowDocument = {
+        id: "f",
+        name: "f",
+        startNodeId: "ask",
+        nodes: [answerNode("ask")],
+        edges: [],
+      };
+      const run = compileFlow(flow).states[answerRunState("ask")];
+      expect(single(run!.invoke!.onDone).target).toBe(DONE_STATE);
+    });
   });
 
   describe("classify nodes", () => {

@@ -11,6 +11,7 @@ export interface InspectorProps {
   onDeleteNode: (nodeId: string) => void;
   onAddNode: () => void;
   onAddClassifyNode: () => void;
+  onAddAnswerNode: () => void;
   onSave: () => void;
   saving: boolean;
   saveErrors: string[];
@@ -122,6 +123,12 @@ export function Inspector(props: InspectorProps) {
         >
           + Classify
         </button>
+        <button
+          className="flex-1 rounded bg-teal-700 px-3 py-2 text-sm font-medium text-white hover:bg-teal-600"
+          onClick={props.onAddAnswerNode}
+        >
+          + Answer
+        </button>
       </div>
 
       <div className="border-t border-slate-200 pt-4">
@@ -130,6 +137,17 @@ export function Inspector(props: InspectorProps) {
           <div className="flex flex-col gap-3">
             {node.data.nodeType === "classify" ? (
               <LabelEditor node={node} onChangeLabels={props.onChangeLabels} />
+            ) : node.data.nodeType === "answer" ? (
+              <div>
+                <label className="text-xs font-semibold uppercase text-slate-500">
+                  Answer node
+                </label>
+                <p className="mt-1 text-xs text-slate-500">
+                  Waits for one user question, then drafts a reply from the
+                  global FAQ knowledge base and advances along its single
+                  outgoing edge. Edit the KB from “FAQ” in the toolbar.
+                </p>
+              </div>
             ) : (
               <div>
                 <label className="text-xs font-semibold uppercase text-slate-500">
