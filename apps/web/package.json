@@ -13,13 +13,17 @@
   },
   "dependencies": {
     "@agent-flow-builder/shared": "workspace:*",
+    "@tanstack/react-query": "^5.62.7",
+    "@xyflow/react": "^12.8.6",
     "react": "^19.2.7",
     "react-dom": "^19.2.7"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.1.14",
     "@types/react": "^19.2.3",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.3",
+    "tailwindcss": "^4.1.14",
     "typescript": "^5.9.3",
     "vite": "^8.1.5",
     "vitest": "^4.1.10"

@@ -1,0 +1,136 @@
+import {
+  createActor,
+  createMachine,
+  fromPromise,
+  type AnyActorRef,
+} from "xstate";
+import type {
+  ClientFrame,
+  FlowDocument,
+  FlowNode,
+  ServerFrame,
+} from "@agent-flow-builder/shared";
+import type { LlmProvider } from "../llm/provider.js";
+import { compileFlow, ERROR_STATE } from "./compile.js";
+
+type EmitFn = (frame: ServerFrame) => void;
+
+/** Split text into word-ish tokens (kept with trailing whitespace) for streaming. */
+function tokenize(text: string): string[] {
+  return text.match(/\S+\s*/g) ?? (text.length > 0 ? [text] : []);
+}
+
+/**
+ * Runs a single node's behaviour, emitting the appropriate WS frames. Message
+ * nodes emit their fixed text and resolve immediately (auto-advance). Later node
+ * types (classify/answer/escalate) plug in here.
+ */
+async function runNode(
+  node: FlowNode,
+  emit: EmitFn,
+  _llm: LlmProvider,
+): Promise<void> {
+  emit({ type: "node_transition", nodeId: node.id });
+
+  switch (node.type) {
+    case "message": {
+      for (const token of tokenize(node.data.text)) {
+        emit({ type: "bot_token", nodeId: node.id, token });
+      }
+      emit({ type: "bot_message_end", nodeId: node.id });
+      break;
+    }
+  }
+}
+
+export interface Conversation {
+  readonly id: string;
+  /** Feed a client frame (e.g. a user message) into the running conversation. */
+  send(frame: ClientFrame): void;
+  /** Subscribe to server frames; returns an unsubscribe function. */
+  subscribe(listener: EmitFn): () => void;
+  /** Stop and discard the underlying actor. */
+  stop(): void;
+}
+
+/**
+ * Compile a flow and run it as a live conversation actor. Server frames are
+ * pushed to subscribers as the machine progresses; this is the seam exercised by
+ * runtime unit tests (drive via {@link LlmProvider}, assert emitted frames).
+ */
+export function createConversation(opts: {
+  id: string;
+  flow: FlowDocument;
+  llm: LlmProvider;
+}): Conversation {
+  const listeners = new Set<EmitFn>();
+  // Frames emitted before the first subscriber attaches are buffered and
+  // replayed on subscribe, so the actor's initial async tick can't drop frames.
+  let backlog: ServerFrame[] = [];
+  const emit: EmitFn = (frame) => {
+    if (listeners.size === 0) {
+      backlog.push(frame);
+      return;
+    }
+    for (const listener of listeners) listener(frame);
+  };
+
+  const config = compileFlow(opts.flow);
+
+  const machine = createMachine(
+    // The compiled config is structurally an XState machine config, but its
+    // shape is opaque to XState's generics; bridge it through `unknown`.
+    config as unknown as Parameters<typeof createMachine>[0],
+  ).provide({
+    actors: {
+      runNode: fromPromise(
+        async ({ input }: { input: { node: FlowNode } }) => {
+          try {
+            await runNode(input.node, emit, opts.llm);
+          } catch (err) {
+            emit({
+              type: "error",
+              message: err instanceof Error ? err.message : "LLM call failed",
+            });
+            throw err;
+          }
+        },
+      ),
+    },
+  });
+
+  const actor: AnyActorRef = createActor(machine);
+  let ended = false;
+
+  actor.subscribe((snapshot) => {
+    if (snapshot.status === "done" && !ended) {
+      ended = true;
+      // Errors already surface an `error` frame from runNode; a clean finish
+      // (any terminal node) emits conversation_end.
+      if (snapshot.value !== ERROR_STATE) {
+        emit({ type: "conversation_end" });
+      }
+    }
+  });
+
+  actor.start();
+
+  return {
+    id: opts.id,
+    send(frame) {
+      if (frame.type === "user_message") {
+        actor.send({ type: "USER_MESSAGE", text: frame.text });
+      }
+    },
+    subscribe(listener) {
+      const pending = backlog;
+      backlog = [];
+      listeners.add(listener);
+      for (const frame of pending) listener(frame);
+      return () => listeners.delete(listener);
+    },
+    stop() {
+      actor.stop();
+    },
+  };
+}

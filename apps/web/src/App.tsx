@@ -1,10 +1,182 @@
-import { SHARED_PACKAGE_NAME } from "@agent-flow-builder/shared";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  addEdge,
+  useEdgesState,
+  useNodesState,
+  type Connection,
+} from "@xyflow/react";
+import {
+  FlowDocumentSchema,
+  findFlowStructureErrors,
+  type FlowDocument,
+} from "@agent-flow-builder/shared";
+import { fetchFlow, saveFlow } from "./api.js";
+import { FlowCanvas } from "./FlowCanvas.js";
+import { Inspector } from "./Inspector.js";
+import { ChatDrawer } from "./ChatDrawer.js";
+import { toFlowDocument, toReactFlow, type EditorNode } from "./flow-model.js";
 
 export function App() {
+  const query = useQuery({ queryKey: ["flow"], queryFn: fetchFlow });
+
+  if (query.isLoading) {
+    return <Centered>Loading flow…</Centered>;
+  }
+  if (query.isError || !query.data) {
+    return <Centered>Could not load flow. Is the server running on :3001?</Centered>;
+  }
+  // Remount the editor when the server's flow identity changes.
+  return <Editor key={query.data.id} initialFlow={query.data} />;
+}
+
+function Centered({ children }: { children: React.ReactNode }) {
   return (
-    <main>
-      <h1>agent-flow-builder</h1>
-      <p>Scaffold running. Shared package: {SHARED_PACKAGE_NAME}</p>
-    </main>
+    <div className="flex h-screen items-center justify-center text-slate-500">
+      {children}
+    </div>
+  );
+}
+
+function Editor({ initialFlow }: { initialFlow: FlowDocument }) {
+  const initial = useMemo(() => toReactFlow(initialFlow), [initialFlow]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<EditorNode>(
+    initial.nodes,
+  );
+  const [edges, setEdges, onEdgesChange] = useEdgesState(initial.edges);
+  const [flowName, setFlowName] = useState(initialFlow.name);
+  const [startNodeId, setStartNodeId] = useState(initialFlow.startNodeId);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
+
+  const [chatOpen, setChatOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveErrors, setSaveErrors] = useState<string[]>([]);
+  const [saved, setSaved] = useState(false);
+
+  // Inject start/active decoration for rendering without duplicating state.
+  const displayNodes = useMemo<EditorNode[]>(
+    () =>
+      nodes.map((node) => ({
+        ...node,
+        data: {
+          ...node.data,
+          isStart: node.id === startNodeId,
+          isActive: node.id === activeNodeId,
+        },
+      })),
+    [nodes, startNodeId, activeNodeId],
+  );
+
+  const selectedNode = displayNodes.find((n) => n.id === selectedId) ?? null;
+
+  const handleAddNode = () => {
+    const id = `node-${Date.now()}`;
+    const newNode: EditorNode = {
+      id,
+      type: "message",
+      position: { x: 120 + nodes.length * 40, y: 120 + nodes.length * 40 },
+      data: { text: "New message", isStart: false, isActive: false },
+    };
+    setNodes((prev) => [...prev, newNode]);
+    if (nodes.length === 0) setStartNodeId(id);
+  };
+
+  const handleChangeText = (nodeId: string, text: string) => {
+    setNodes((prev) =>
+      prev.map((n) =>
+        n.id === nodeId ? { ...n, data: { ...n.data, text } } : n,
+      ),
+    );
+  };
+
+  const handleDeleteNode = (nodeId: string) => {
+    setNodes((prev) => prev.filter((n) => n.id !== nodeId));
+    setEdges((prev) =>
+      prev.filter((e) => e.source !== nodeId && e.target !== nodeId),
+    );
+    if (selectedId === nodeId) setSelectedId(null);
+    if (startNodeId === nodeId) {
+      const remaining = nodes.filter((n) => n.id !== nodeId);
+      setStartNodeId(remaining[0]?.id ?? "");
+    }
+  };
+
+  const handleSave = async () => {
+    setSaved(false);
+    const doc = toFlowDocument({
+      id: initialFlow.id,
+      name: flowName,
+      startNodeId,
+      nodes,
+      edges,
+    });
+
+    const parsed = FlowDocumentSchema.safeParse(doc);
+    const clientErrors = parsed.success
+      ? findFlowStructureErrors(parsed.data)
+      : parsed.error.issues.map(
+          (i) => `${i.path.join(".") || "flow"}: ${i.message}`,
+        );
+
+    if (clientErrors.length > 0) {
+      setSaveErrors(clientErrors);
+      return;
+    }
+
+    setSaving(true);
+    const result = await saveFlow(parsed.success ? parsed.data : doc);
+    setSaving(false);
+    setSaveErrors(result.errors);
+    setSaved(result.ok);
+  };
+
+  return (
+    <div className="flex h-screen w-screen flex-col">
+      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2">
+        <h1 className="text-sm font-semibold text-slate-800">
+          agent-flow-builder
+        </h1>
+        <button
+          className="rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-500"
+          onClick={() => setChatOpen((o) => !o)}
+        >
+          {chatOpen ? "Hide chat" : "Open chat"}
+        </button>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1">
+          <FlowCanvas
+            nodes={displayNodes}
+            edges={edges}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={(c: Connection) => setEdges((eds) => addEdge(c, eds))}
+            onSelectNode={setSelectedId}
+          />
+        </div>
+
+        <Inspector
+          flowName={flowName}
+          onChangeName={setFlowName}
+          selectedNode={selectedNode}
+          onChangeText={handleChangeText}
+          onSetStart={setStartNodeId}
+          onDeleteNode={handleDeleteNode}
+          onAddNode={handleAddNode}
+          onSave={handleSave}
+          saving={saving}
+          saveErrors={saveErrors}
+          saved={saved}
+        />
+
+        <ChatDrawer
+          open={chatOpen}
+          onClose={() => setChatOpen(false)}
+          onActiveNode={setActiveNodeId}
+        />
+      </div>
+    </div>
   );
 }
