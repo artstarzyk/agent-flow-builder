@@ -125,6 +125,22 @@ function Editor({ initialFlow }: { initialFlow: FlowDocument }) {
     });
   };
 
+  const handleAddEscalateNode = () => {
+    const id = `node-${Date.now()}`;
+    addNode({
+      id,
+      type: "escalate",
+      position: { x: 120 + nodes.length * 40, y: 120 + nodes.length * 40 },
+      data: {
+        nodeType: "escalate",
+        text: "",
+        labels: [],
+        isStart: false,
+        isActive: false,
+      },
+    });
+  };
+
   const handleChangeText = (nodeId: string, text: string) => {
     setNodes((prev) =>
       prev.map((n) =>
@@ -227,6 +243,7 @@ function Editor({ initialFlow }: { initialFlow: FlowDocument }) {
           onAddNode={handleAddNode}
           onAddClassifyNode={handleAddClassifyNode}
           onAddAnswerNode={handleAddAnswerNode}
+          onAddEscalateNode={handleAddEscalateNode}
           onSave={handleSave}
           saving={saving}
           saveErrors={saveErrors}

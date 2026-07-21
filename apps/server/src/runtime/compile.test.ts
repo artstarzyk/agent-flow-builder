@@ -6,6 +6,7 @@ import {
   compileFlow,
   DONE_STATE,
   ERROR_STATE,
+  ESCALATED_STATE,
   type CompiledTransition,
 } from "./compile.js";
 
@@ -22,6 +23,10 @@ function classifyNode(
 
 function answerNode(id: string): FlowDocument["nodes"][number] {
   return { id, type: "answer", position: { x: 0, y: 0 }, data: {} };
+}
+
+function escalateNode(id: string): FlowDocument["nodes"][number] {
+  return { id, type: "escalate", position: { x: 0, y: 0 }, data: {} };
 }
 
 /** Narrow a possibly-array `onDone` to a single transition. */
@@ -132,6 +137,41 @@ describe("compileFlow", () => {
       };
       const run = compileFlow(flow).states[answerRunState("ask")];
       expect(single(run!.invoke!.onDone).target).toBe(DONE_STATE);
+    });
+  });
+
+  describe("escalate nodes", () => {
+    it("runs on entry and lands in the terminal escalated state", () => {
+      const flow: FlowDocument = {
+        id: "f",
+        name: "f",
+        startNodeId: "greet",
+        nodes: [messageNode("greet", "Hi"), escalateNode("esc")],
+        edges: [{ id: "e", source: "greet", target: "esc" }],
+      };
+      const compiled = compileFlow(flow);
+
+      // Auto-runs on entry (no waiting state), summarizes, then goes terminal.
+      const state = compiled.states["esc"];
+      expect(state?.invoke?.src).toBe("runNode");
+      expect(single(state!.invoke!.onDone).target).toBe(ESCALATED_STATE);
+      expect(state?.invoke?.onError.target).toBe(ERROR_STATE);
+      expect(compiled.states[ESCALATED_STATE]?.type).toBe("final");
+    });
+
+    it("can be the start node (a flow that immediately escalates)", () => {
+      const flow: FlowDocument = {
+        id: "f",
+        name: "f",
+        startNodeId: "esc",
+        nodes: [escalateNode("esc")],
+        edges: [],
+      };
+      const compiled = compileFlow(flow);
+      expect(compiled.initial).toBe("esc");
+      expect(single(compiled.states["esc"]!.invoke!.onDone).target).toBe(
+        ESCALATED_STATE,
+      );
     });
   });
 

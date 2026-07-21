@@ -82,6 +82,8 @@ export function toFlowDocument(opts: {
           };
         case "answer":
           return { id: node.id, type: "answer", position, data: {} };
+        case "escalate":
+          return { id: node.id, type: "escalate", position, data: {} };
         default:
           return {
             id: node.id,

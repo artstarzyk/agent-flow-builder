@@ -298,3 +298,131 @@ describe("createConversation (Answer node)", () => {
     );
   });
 });
+
+describe("createConversation (Escalate node)", () => {
+  // Message → Escalate (terminal).
+  function escalateFlow(): FlowDocument {
+    return {
+      id: "f",
+      name: "f",
+      startNodeId: "greet",
+      nodes: [
+        { id: "greet", type: "message", position: { x: 0, y: 0 }, data: { text: "How can I help?" } },
+        { id: "esc", type: "escalate", position: { x: 0, y: 0 }, data: {} },
+      ],
+      edges: [{ id: "e", source: "greet", target: "esc" }],
+    };
+  }
+
+  // Message → Classify(refund) → Escalate, with a fallback message branch.
+  function classifyToEscalateFlow(): FlowDocument {
+    return {
+      id: "f",
+      name: "f",
+      startNodeId: "greet",
+      nodes: [
+        { id: "greet", type: "message", position: { x: 0, y: 0 }, data: { text: "How can I help?" } },
+        { id: "c", type: "classify", position: { x: 0, y: 0 }, data: { labels: ["refund"] } },
+        { id: "esc", type: "escalate", position: { x: 0, y: 0 }, data: {} },
+        { id: "human", type: "message", position: { x: 0, y: 0 }, data: { text: "No match" } },
+      ],
+      edges: [
+        { id: "e0", source: "greet", target: "c" },
+        { id: "e1", source: "c", target: "esc", label: "refund" },
+        { id: "e2", source: "c", target: "human", isFallback: true },
+      ],
+    };
+  }
+
+  /** Run a flow until it reaches the terminal escalated state (or errors). */
+  function collectUntilEscalated(
+    flow: FlowDocument,
+  ): Promise<{ frames: ServerFrame[]; conversation: ReturnType<typeof createConversation> }> {
+    return new Promise((resolve) => {
+      const frames: ServerFrame[] = [];
+      const conversation = createConversation({
+        id: "test",
+        flow,
+        llm: new MockLlmProvider(),
+      });
+      conversation.subscribe((frame) => {
+        frames.push(frame);
+        if (frame.type === "escalated" || frame.type === "error") {
+          resolve({ frames, conversation });
+        }
+      });
+    });
+  }
+
+  /** Send `userText` when `waitNodeId` becomes active, then run until escalated. */
+  function driveToEscalate(
+    flow: FlowDocument,
+    waitNodeId: string,
+    userText: string,
+  ): Promise<ServerFrame[]> {
+    return new Promise((resolve) => {
+      const frames: ServerFrame[] = [];
+      const conversation = createConversation({
+        id: "test",
+        flow,
+        llm: new MockLlmProvider(),
+      });
+      let sent = false;
+      conversation.subscribe((frame) => {
+        frames.push(frame);
+        if (
+          !sent &&
+          frame.type === "node_transition" &&
+          frame.nodeId === waitNodeId
+        ) {
+          sent = true;
+          conversation.send({ type: "user_message", text: userText });
+        }
+        if (frame.type === "escalated" || frame.type === "error") {
+          resolve(frames);
+        }
+      });
+    });
+  }
+
+  it("summarizes the conversation, streams it, and ends in the escalated state", async () => {
+    const { frames } = await collectUntilEscalated(escalateFlow());
+    expect(transitionsOf(frames)).toEqual(["greet", "esc"]);
+    // The mock summary is grounded in the transcript so far (the greeting).
+    const summary = botTextFrom(frames, "esc");
+    expect(summary).toContain("Conversation summary:");
+    expect(summary).toContain("How can I help?");
+    expect(
+      frames.some((f) => f.type === "bot_message_end" && f.nodeId === "esc"),
+    ).toBe(true);
+    // Ends with the distinct `escalated` frame, never conversation_end.
+    expect(frames.at(-1)?.type).toBe("escalated");
+    expect(frames.some((f) => f.type === "conversation_end")).toBe(false);
+  });
+
+  it("includes user turns in the escalation summary", async () => {
+    const frames = await driveToEscalate(
+      classifyToEscalateFlow(),
+      "c",
+      "I want a refund",
+    );
+    expect(transitionsOf(frames)).toEqual(["greet", "c", "esc"]);
+    expect(botTextFrom(frames, "esc")).toContain("User: I want a refund");
+    expect(frames.at(-1)?.type).toBe("escalated");
+  });
+
+  it("visibly rejects further user messages after escalation", async () => {
+    const { conversation } = await collectUntilEscalated(escalateFlow());
+    const rejection = new Promise<ServerFrame>((resolve) => {
+      conversation.subscribe((frame) => {
+        if (frame.type === "error") resolve(frame);
+      });
+    });
+    conversation.send({ type: "user_message", text: "are you still there?" });
+    const frame = await rejection;
+    expect(frame.type).toBe("error");
+    if (frame.type === "error") {
+      expect(frame.message).toMatch(/no longer accepting/i);
+    }
+  });
+});

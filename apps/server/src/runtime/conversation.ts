@@ -13,7 +13,7 @@ import {
   type ServerFrame,
 } from "@agent-flow-builder/shared";
 import type { LlmProvider } from "../llm/provider.js";
-import { compileFlow, ERROR_STATE } from "./compile.js";
+import { compileFlow, ERROR_STATE, ESCALATED_STATE } from "./compile.js";
 
 type EmitFn = (frame: ServerFrame) => void;
 
@@ -22,12 +22,27 @@ function tokenize(text: string): string[] {
   return text.match(/\S+\s*/g) ?? (text.length > 0 ? [text] : []);
 }
 
+/** One turn in the running transcript, used as context for the Escalate summary. */
+interface Turn {
+  role: "user" | "bot";
+  text: string;
+}
+
 /** Mutable per-conversation state threaded into node execution. */
 interface ConversationState {
   /** Text of the most recent user message, consumed by wait-for-input nodes. */
   lastMessage: string;
   /** Snapshot of the global FAQ KB as LLM context, for Answer nodes. */
   knowledgeBase: string;
+  /** Ordered user/bot turns so far, rendered into the Escalate handoff summary. */
+  transcript: Turn[];
+}
+
+/** Render the running transcript into the plain-text block passed to `summarize`. */
+function transcriptToText(transcript: Turn[]): string {
+  return transcript
+    .map((turn) => `${turn.role === "user" ? "User" : "Bot"}: ${turn.text}`)
+    .join("\n");
 }
 
 /**
@@ -50,6 +65,7 @@ async function runNode(
         emit({ type: "bot_token", nodeId: node.id, token });
       }
       emit({ type: "bot_message_end", nodeId: node.id });
+      state.transcript.push({ role: "bot", text: node.data.text });
       return undefined;
     }
     case "classify": {
@@ -62,13 +78,32 @@ async function runNode(
     case "answer": {
       // Also already highlighted by the waiting state. Draft a reply from the
       // whole FAQ KB and stream it, then auto-advance along the single edge.
+      let reply = "";
       for await (const token of llm.answer({
         question: state.lastMessage,
         knowledgeBase: state.knowledgeBase,
       })) {
+        reply += token;
         emit({ type: "bot_token", nodeId: node.id, token });
       }
       emit({ type: "bot_message_end", nodeId: node.id });
+      state.transcript.push({ role: "bot", text: reply });
+      return undefined;
+    }
+    case "escalate": {
+      // Terminal handoff: summarize the transcript so far and stream it as the
+      // final bot message. The machine then lands in ESCALATED_STATE, which the
+      // actor subscription turns into an `escalated` frame.
+      emit({ type: "node_transition", nodeId: node.id });
+      let summary = "";
+      for await (const token of llm.summarize({
+        transcript: transcriptToText(state.transcript),
+      })) {
+        summary += token;
+        emit({ type: "bot_token", nodeId: node.id, token });
+      }
+      emit({ type: "bot_message_end", nodeId: node.id });
+      state.transcript.push({ role: "bot", text: summary });
       return undefined;
     }
   }
@@ -112,6 +147,7 @@ export function createConversation(opts: {
   const state: ConversationState = {
     lastMessage: "",
     knowledgeBase: opts.faq ? faqToContext(opts.faq) : "",
+    transcript: [],
   };
 
   const machine = createMachine(
@@ -157,9 +193,12 @@ export function createConversation(opts: {
   actor.subscribe((snapshot) => {
     if (snapshot.status === "done" && !ended) {
       ended = true;
-      // Errors already surface an `error` frame from runNode; a clean finish
-      // (any terminal node) emits conversation_end.
-      if (snapshot.value !== ERROR_STATE) {
+      // Errors already surface an `error` frame from runNode. An Escalate node's
+      // terminal state emits a distinct `escalated` frame (drives the handoff
+      // banner); any other clean finish emits conversation_end.
+      if (snapshot.value === ESCALATED_STATE) {
+        emit({ type: "escalated" });
+      } else if (snapshot.value !== ERROR_STATE) {
         emit({ type: "conversation_end" });
       }
     }
@@ -171,9 +210,20 @@ export function createConversation(opts: {
     id: opts.id,
     send(frame) {
       if (frame.type === "user_message") {
+        // Once terminal (escalated or otherwise ended), reject further input
+        // visibly rather than dropping it silently.
+        if (ended) {
+          emit({
+            type: "error",
+            message: "This conversation has ended and is no longer accepting messages.",
+          });
+          return;
+        }
         // Record before dispatching so a Classify node's run state, which the
-        // USER_MESSAGE transition enters, classifies this exact message.
+        // USER_MESSAGE transition enters, classifies this exact message, and so
+        // the turn appears in an Escalate summary.
         state.lastMessage = frame.text;
+        state.transcript.push({ role: "user", text: frame.text });
         actor.send({ type: "USER_MESSAGE", text: frame.text });
       }
     },

@@ -12,6 +12,7 @@ export interface InspectorProps {
   onAddNode: () => void;
   onAddClassifyNode: () => void;
   onAddAnswerNode: () => void;
+  onAddEscalateNode: () => void;
   onSave: () => void;
   saving: boolean;
   saveErrors: string[];
@@ -129,6 +130,12 @@ export function Inspector(props: InspectorProps) {
         >
           + Answer
         </button>
+        <button
+          className="flex-1 rounded bg-amber-700 px-3 py-2 text-sm font-medium text-white hover:bg-amber-600"
+          onClick={props.onAddEscalateNode}
+        >
+          + Escalate
+        </button>
       </div>
 
       <div className="border-t border-slate-200 pt-4">
@@ -146,6 +153,17 @@ export function Inspector(props: InspectorProps) {
                   Waits for one user question, then drafts a reply from the
                   global FAQ knowledge base and advances along its single
                   outgoing edge. Edit the KB from “FAQ” in the toolbar.
+                </p>
+              </div>
+            ) : node.data.nodeType === "escalate" ? (
+              <div>
+                <label className="text-xs font-semibold uppercase text-slate-500">
+                  Escalate node
+                </label>
+                <p className="mt-1 text-xs text-slate-500">
+                  Terminal. Summarizes the conversation for a human agent,
+                  streams that summary as the final message, and ends the chat in
+                  an “escalated” state. No outgoing edges.
                 </p>
               </div>
             ) : (

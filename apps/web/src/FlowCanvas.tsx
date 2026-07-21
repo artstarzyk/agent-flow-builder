@@ -70,6 +70,25 @@ function AnswerNode({ data, selected }: NodeProps<EditorNode>) {
   );
 }
 
+function EscalateNode({ data, selected }: NodeProps<EditorNode>) {
+  // Terminal handoff node: summarizes the conversation and ends it, so it has a
+  // target handle but no source handle (no outgoing edges).
+  return (
+    <div
+      className={`rounded-lg border-2 bg-white px-3 py-2 shadow-sm min-w-[160px] max-w-[220px] ${nodeBorder(data.isActive, selected)}`}
+    >
+      <Handle type="target" position={Position.Top} />
+      <div className="mb-1 flex items-center gap-2">
+        <TypeBadge label="Escalate" />
+        {data.isStart && <StartBadge />}
+      </div>
+      <p className="text-xs text-slate-500">
+        Summarizes the chat and hands off to a human
+      </p>
+    </div>
+  );
+}
+
 function ClassifyNode({ data, selected }: NodeProps<EditorNode>) {
   // One source handle per intent label, plus a distinct fallback handle. The
   // edge dragged from a handle records which branch it routes (via sourceHandle).
@@ -125,7 +144,12 @@ export interface FlowCanvasProps {
 
 export function FlowCanvas(props: FlowCanvasProps) {
   const nodeTypes = useMemo<NodeTypes>(
-    () => ({ message: MessageNode, classify: ClassifyNode, answer: AnswerNode }),
+    () => ({
+      message: MessageNode,
+      classify: ClassifyNode,
+      answer: AnswerNode,
+      escalate: EscalateNode,
+    }),
     [],
   );
 

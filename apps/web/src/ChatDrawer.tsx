@@ -7,7 +7,7 @@ interface ChatMessage {
   text: string;
 }
 
-type Status = "connecting" | "open" | "ended" | "error";
+type Status = "connecting" | "open" | "ended" | "escalated" | "error";
 
 export interface ChatDrawerProps {
   open: boolean;
@@ -58,7 +58,9 @@ export function ChatDrawer(props: ChatDrawerProps) {
 
         socket.onopen = () => setStatus("open");
         socket.onclose = () =>
-          setStatus((s) => (s === "error" ? s : "ended"));
+          setStatus((s) =>
+            s === "error" || s === "escalated" ? s : "ended",
+          );
         socket.onmessage = (event) => {
           const parsed = ServerFrameSchema.safeParse(
             JSON.parse(event.data as string),
@@ -79,6 +81,10 @@ export function ChatDrawer(props: ChatDrawerProps) {
             case "conversation_end":
               onActiveNode(null);
               setStatus("ended");
+              break;
+            case "escalated":
+              onActiveNode(null);
+              setStatus("escalated");
               break;
             case "error":
               onActiveNode(null);
@@ -134,6 +140,12 @@ export function ChatDrawer(props: ChatDrawerProps) {
           </button>
         </div>
       </header>
+
+      {status === "escalated" && (
+        <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800">
+          ⚠ This conversation has been escalated to a human agent.
+        </div>
+      )}
 
       <div className="flex-1 space-y-2 overflow-y-auto p-4">
         {messages.map((msg, i) => (

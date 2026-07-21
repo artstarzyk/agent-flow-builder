@@ -166,6 +166,37 @@ describe("Answer node schema", () => {
   });
 });
 
+const escalateFlow: FlowDocument = {
+  id: "flow-4",
+  name: "Handoff",
+  startNodeId: "greet",
+  nodes: [
+    { id: "greet", type: "message", position: { x: 0, y: 0 }, data: { text: "Hi" } },
+    { id: "esc", type: "escalate", position: { x: 0, y: 120 }, data: {} },
+  ],
+  edges: [{ id: "e0", source: "greet", target: "esc" }],
+};
+
+describe("Escalate node schema", () => {
+  it("round-trips an escalate flow losslessly", () => {
+    const parsed = FlowDocumentSchema.parse(escalateFlow);
+    const roundTripped = FlowDocumentSchema.parse(
+      JSON.parse(JSON.stringify(parsed)),
+    );
+    expect(roundTripped).toEqual(escalateFlow);
+  });
+
+  it("allows a terminal escalate node (no outgoing edge)", () => {
+    const terminal: FlowDocument = {
+      ...escalateFlow,
+      startNodeId: "esc",
+      nodes: [escalateFlow.nodes[1]!],
+      edges: [],
+    };
+    expect(FlowDocumentSchema.safeParse(terminal).success).toBe(true);
+  });
+});
+
 const sampleFaq: FaqDocument = {
   entries: [
     { id: "faq-1", question: "How do I get a refund?", answer: "Visit Billing." },
@@ -215,6 +246,7 @@ describe("WS protocol schema round-trip", () => {
       { type: "bot_token", nodeId: "n1", token: "He" },
       { type: "bot_message_end", nodeId: "n1" },
       { type: "conversation_end" },
+      { type: "escalated" },
       { type: "error", message: "boom" },
     ] as const;
     for (const frame of frames) {

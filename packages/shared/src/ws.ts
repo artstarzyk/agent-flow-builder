@@ -45,6 +45,18 @@ export const ConversationEndFrameSchema = z.object({
 });
 export type ConversationEndFrame = z.infer<typeof ConversationEndFrameSchema>;
 
+/**
+ * Server → client: the conversation reached an Escalate node and ended in the
+ * terminal "escalated" state. Distinct from `conversation_end` so the chat drawer
+ * can show a handoff banner rather than a plain end-of-conversation state.
+ */
+export const ConversationEscalatedFrameSchema = z.object({
+  type: z.literal("escalated"),
+});
+export type ConversationEscalatedFrame = z.infer<
+  typeof ConversationEscalatedFrameSchema
+>;
+
 /** Server → client: an error occurred; the conversation is ended. */
 export const ErrorFrameSchema = z.object({
   type: z.literal("error"),
@@ -57,6 +69,7 @@ export const ServerFrameSchema = z.discriminatedUnion("type", [
   BotTokenFrameSchema,
   BotMessageEndFrameSchema,
   ConversationEndFrameSchema,
+  ConversationEscalatedFrameSchema,
   ErrorFrameSchema,
 ]);
 export type ServerFrame = z.infer<typeof ServerFrameSchema>;

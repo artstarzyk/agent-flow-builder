@@ -4,6 +4,8 @@ import type { FlowDocument, FlowNode } from "@agent-flow-builder/shared";
 export const DONE_STATE = "__done";
 /** Synthetic final state reached when a node fails. */
 export const ERROR_STATE = "__error";
+/** Synthetic final state reached when an Escalate node hands off to a human. */
+export const ESCALATED_STATE = "__escalated";
 
 /** Suffix for a Classify node's synthetic "running the classifier" state. */
 export function classifyRunState(nodeId: string): string {
@@ -68,9 +70,10 @@ export interface CompiledFlow {
  * `runNode` (which returns the classified label) and routes to the edge whose
  * label matches — falling through to the mandatory fallback edge when nothing
  * matches. An Answer node also waits for one user message, then drafts a reply
- * from the FAQ KB and auto-advances along its single edge. Any node with no
- * outgoing edge routes to {@link DONE_STATE} (any node type may be terminal).
- * Pure and side-effect free.
+ * from the FAQ KB and auto-advances along its single edge. An Escalate node is
+ * terminal: it summarizes the conversation on entry, then lands in
+ * {@link ESCALATED_STATE}. Any other node with no outgoing edge routes to
+ * {@link DONE_STATE} (any node type may be terminal). Pure and side-effect free.
  */
 export function compileFlow(flow: FlowDocument): CompiledFlow {
   const states: Record<string, CompiledState> = {};
@@ -109,6 +112,22 @@ export function compileFlow(flow: FlowDocument): CompiledFlow {
           src: "runNode",
           input: { node },
           onDone: routes,
+          onError: { target: ERROR_STATE },
+        },
+      };
+      continue;
+    }
+
+    if (node.type === "escalate") {
+      // Terminal: on entry, `runNode` requests a summary of the conversation so
+      // far and streams it as the final bot message, then the machine lands in
+      // the dedicated ESCALATED_STATE (distinct from a clean DONE_STATE, so the
+      // runtime can emit an `escalated` frame and reject further input).
+      states[node.id] = {
+        invoke: {
+          src: "runNode",
+          input: { node },
+          onDone: { target: ESCALATED_STATE },
           onError: { target: ERROR_STATE },
         },
       };
@@ -155,6 +174,7 @@ export function compileFlow(flow: FlowDocument): CompiledFlow {
 
   states[DONE_STATE] = { type: "final" };
   states[ERROR_STATE] = { type: "final" };
+  states[ESCALATED_STATE] = { type: "final" };
 
   return {
     id: flow.id,

@@ -2,10 +2,16 @@ import { z } from "zod";
 
 /**
  * Node types supported by the flow graph. `message` auto-advances; `classify`
- * waits for one user message and routes on the classified intent. Later tickets
- * extend this union with answer/escalate.
+ * waits for one user message and routes on the classified intent; `answer`
+ * drafts a KB-grounded reply; `escalate` is terminal — it summarizes the
+ * conversation for human handoff and ends it.
  */
-export const NodeTypeSchema = z.enum(["message", "classify", "answer"]);
+export const NodeTypeSchema = z.enum([
+  "message",
+  "classify",
+  "answer",
+  "escalate",
+]);
 export type NodeType = z.infer<typeof NodeTypeSchema>;
 
 /** Canvas position for a node, as stored/round-tripped by the editor. */
@@ -45,6 +51,16 @@ export const AnswerNodeDataSchema = z.object({});
 export type AnswerNodeData = z.infer<typeof AnswerNodeDataSchema>;
 
 /**
+ * Config for an Escalate node. Terminal: on entry the runtime asks the
+ * `LlmProvider` to summarize the conversation so far, streams that summary as the
+ * final bot message, and moves the conversation to a terminal "escalated" state
+ * (further user messages rejected). It carries no configuration and expects no
+ * outgoing edges — the empty object keeps it a first-class union member.
+ */
+export const EscalateNodeDataSchema = z.object({});
+export type EscalateNodeData = z.infer<typeof EscalateNodeDataSchema>;
+
+/**
  * A flow node. Discriminated union on `type` so future node types can be added
  * without changing the surrounding graph schema.
  */
@@ -66,6 +82,12 @@ export const FlowNodeSchema = z.discriminatedUnion("type", [
     type: z.literal("answer"),
     position: PositionSchema,
     data: AnswerNodeDataSchema,
+  }),
+  z.object({
+    id: z.string().min(1),
+    type: z.literal("escalate"),
+    position: PositionSchema,
+    data: EscalateNodeDataSchema,
   }),
 ]);
 export type FlowNode = z.infer<typeof FlowNodeSchema>;
