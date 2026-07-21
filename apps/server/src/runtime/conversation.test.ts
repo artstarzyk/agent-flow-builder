@@ -426,3 +426,57 @@ describe("createConversation (Escalate node)", () => {
     }
   });
 });
+
+describe("createConversation (node_transition drives active-node highlighting)", () => {
+  // Message -> Classify -> Answer -> Escalate, exercising every node type in a
+  // single run so the emitted node_transition sequence is exactly the path the
+  // canvas highlight should follow (ticket 06).
+  function allNodeTypesFlow(): FlowDocument {
+    return {
+      id: "f",
+      name: "f",
+      startNodeId: "greet",
+      nodes: [
+        { id: "greet", type: "message", position: { x: 0, y: 0 }, data: { text: "How can I help?" } },
+        { id: "c", type: "classify", position: { x: 0, y: 0 }, data: { labels: ["billing"] } },
+        { id: "ans", type: "answer", position: { x: 0, y: 0 }, data: {} },
+        { id: "esc", type: "escalate", position: { x: 0, y: 0 }, data: {} },
+      ],
+      edges: [
+        { id: "e0", source: "greet", target: "c" },
+        { id: "e1", source: "c", target: "ans", label: "billing" },
+        { id: "e2", source: "c", target: "ans", isFallback: true },
+        { id: "e3", source: "ans", target: "esc" },
+      ],
+    };
+  }
+
+  it("emits a node_transition for every node type as the conversation passes through it", async () => {
+    const flow = allNodeTypesFlow();
+    const frames: ServerFrame[] = [];
+    await new Promise<void>((resolve) => {
+      const conversation = createConversation({
+        id: "test",
+        flow,
+        llm: new MockLlmProvider(),
+      });
+      let repliedToClassify = false;
+      let repliedToAnswer = false;
+      conversation.subscribe((frame) => {
+        frames.push(frame);
+        if (frame.type === "node_transition" && frame.nodeId === "c" && !repliedToClassify) {
+          repliedToClassify = true;
+          conversation.send({ type: "user_message", text: "just saying hi" });
+        }
+        if (frame.type === "node_transition" && frame.nodeId === "ans" && !repliedToAnswer) {
+          repliedToAnswer = true;
+          conversation.send({ type: "user_message", text: "what are your hours?" });
+        }
+        if (frame.type === "escalated" || frame.type === "error") resolve();
+      });
+    });
+
+    expect(transitionsOf(frames)).toEqual(["greet", "c", "ans", "esc"]);
+    expect(frames.at(-1)?.type).toBe("escalated");
+  });
+});
