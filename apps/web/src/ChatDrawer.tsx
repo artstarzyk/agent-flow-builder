@@ -21,14 +21,19 @@ export function ChatDrawer(props: ChatDrawerProps) {
   const [status, setStatus] = useState<Status>("connecting");
   const [draft, setDraft] = useState("");
   const wsRef = useRef<WebSocket | null>(null);
+  const streamingRef = useRef(false);
   const [runId, setRunId] = useState(0);
 
+  // Append a streamed token, opening a fresh bot bubble on the first token of a
+  // message. Nodes that emit no tokens (e.g. Classify) never create a bubble.
   const appendBotToken = useCallback((token: string) => {
     setMessages((prev) => {
-      const last = prev[prev.length - 1];
-      if (last?.role === "bot") {
-        return [...prev.slice(0, -1), { role: "bot", text: last.text + token }];
+      if (streamingRef.current) {
+        const last = prev[prev.length - 1];
+        const text = (last?.role === "bot" ? last.text : "") + token;
+        return [...prev.slice(0, -1), { role: "bot", text }];
       }
+      streamingRef.current = true;
       return [...prev, { role: "bot", text: token }];
     });
   }, []);
@@ -41,6 +46,7 @@ export function ChatDrawer(props: ChatDrawerProps) {
 
     setMessages([]);
     setStatus("connecting");
+    streamingRef.current = false;
     onActiveNode(null);
 
     void createConversation()
@@ -62,12 +68,13 @@ export function ChatDrawer(props: ChatDrawerProps) {
           switch (frame.type) {
             case "node_transition":
               onActiveNode(frame.nodeId);
-              setMessages((prev) => [...prev, { role: "bot", text: "" }]);
               break;
             case "bot_token":
               appendBotToken(frame.token);
               break;
             case "bot_message_end":
+              // Seal the current bubble; the next token opens a new one.
+              streamingRef.current = false;
               break;
             case "conversation_end":
               onActiveNode(null);

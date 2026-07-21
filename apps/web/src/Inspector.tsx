@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { EditorNode } from "./flow-model.js";
 
 export interface InspectorProps {
@@ -5,19 +6,98 @@ export interface InspectorProps {
   onChangeName: (name: string) => void;
   selectedNode: EditorNode | null;
   onChangeText: (nodeId: string, text: string) => void;
+  onChangeLabels: (nodeId: string, labels: string[]) => void;
   onSetStart: (nodeId: string) => void;
   onDeleteNode: (nodeId: string) => void;
   onAddNode: () => void;
+  onAddClassifyNode: () => void;
   onSave: () => void;
   saving: boolean;
   saveErrors: string[];
   saved: boolean;
 }
 
+/** Editor for a Classify node's intent labels (add/edit/remove). */
+function LabelEditor({
+  node,
+  onChangeLabels,
+}: {
+  node: EditorNode;
+  onChangeLabels: (nodeId: string, labels: string[]) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const labels = node.data.labels;
+
+  const addLabel = () => {
+    const value = draft.trim();
+    if (!value || labels.includes(value)) return;
+    onChangeLabels(node.id, [...labels, value]);
+    setDraft("");
+  };
+
+  return (
+    <div>
+      <label className="text-xs font-semibold uppercase text-slate-500">
+        Intent labels
+      </label>
+      <p className="mb-1 text-[11px] text-slate-400">
+        Each label is a branch handle on the node; wire it, plus the fallback
+        handle, to downstream nodes.
+      </p>
+      <ul className="mb-2 flex flex-col gap-1">
+        {labels.length === 0 && (
+          <li className="text-xs text-slate-400">No labels yet.</li>
+        )}
+        {labels.map((label, i) => (
+          <li key={label} className="flex items-center gap-2">
+            <input
+              className="flex-1 rounded border border-slate-300 px-2 py-1 text-sm"
+              value={label}
+              onChange={(e) => {
+                const next = [...labels];
+                next[i] = e.target.value;
+                onChangeLabels(node.id, next);
+              }}
+            />
+            <button
+              className="rounded border border-red-300 px-2 py-1 text-xs text-red-600"
+              onClick={() =>
+                onChangeLabels(
+                  node.id,
+                  labels.filter((_, j) => j !== i),
+                )
+              }
+            >
+              ✕
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex gap-2">
+        <input
+          className="flex-1 rounded border border-slate-300 px-2 py-1 text-sm"
+          placeholder="Add intent label…"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") addLabel();
+          }}
+        />
+        <button
+          className="rounded bg-indigo-600 px-2 py-1 text-xs font-medium text-white"
+          onClick={addLabel}
+        >
+          Add
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function Inspector(props: InspectorProps) {
   const node = props.selectedNode;
   return (
-    <aside className="flex h-full w-80 flex-col gap-4 border-l border-slate-200 bg-slate-50 p-4">
+    <aside className="flex h-full w-80 flex-col gap-4 overflow-y-auto border-l border-slate-200 bg-slate-50 p-4">
       <div>
         <label className="text-xs font-semibold uppercase text-slate-500">
           Flow name
@@ -29,27 +109,39 @@ export function Inspector(props: InspectorProps) {
         />
       </div>
 
-      <button
-        className="rounded bg-slate-800 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700"
-        onClick={props.onAddNode}
-      >
-        + Add message node
-      </button>
+      <div className="flex gap-2">
+        <button
+          className="flex-1 rounded bg-slate-800 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700"
+          onClick={props.onAddNode}
+        >
+          + Message
+        </button>
+        <button
+          className="flex-1 rounded bg-indigo-700 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-600"
+          onClick={props.onAddClassifyNode}
+        >
+          + Classify
+        </button>
+      </div>
 
       <div className="border-t border-slate-200 pt-4">
         <h2 className="mb-2 text-sm font-semibold text-slate-700">Inspector</h2>
         {node ? (
           <div className="flex flex-col gap-3">
-            <div>
-              <label className="text-xs font-semibold uppercase text-slate-500">
-                Message text
-              </label>
-              <textarea
-                className="mt-1 h-24 w-full rounded border border-slate-300 px-2 py-1 text-sm"
-                value={node.data.text}
-                onChange={(e) => props.onChangeText(node.id, e.target.value)}
-              />
-            </div>
+            {node.data.nodeType === "classify" ? (
+              <LabelEditor node={node} onChangeLabels={props.onChangeLabels} />
+            ) : (
+              <div>
+                <label className="text-xs font-semibold uppercase text-slate-500">
+                  Message text
+                </label>
+                <textarea
+                  className="mt-1 h-24 w-full rounded border border-slate-300 px-2 py-1 text-sm"
+                  value={node.data.text}
+                  onChange={(e) => props.onChangeText(node.id, e.target.value)}
+                />
+              </div>
+            )}
             <div className="flex gap-2">
               <button
                 className="flex-1 rounded border border-blue-500 px-2 py-1 text-sm text-blue-600 disabled:opacity-40"

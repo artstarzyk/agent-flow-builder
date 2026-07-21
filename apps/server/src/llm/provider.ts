@@ -29,12 +29,21 @@ async function* tokenize(text: string): AsyncIterable<string> {
  */
 export class MockLlmProvider implements LlmProvider {
   async classify({
+    message,
     labels,
   }: {
     message: string;
     labels: string[];
   }): Promise<string> {
-    return labels[0] ?? "fallback";
+    // Deterministic and offline: match the first label that appears (case-
+    // insensitively) as a whole word or substring of the message. Nothing
+    // matching returns a sentinel that no configured label equals, so the
+    // conversation exercises the fallback edge.
+    const haystack = message.toLowerCase();
+    const match = labels.find((label) =>
+      haystack.includes(label.toLowerCase()),
+    );
+    return match ?? "__unmatched";
   }
 
   answer({

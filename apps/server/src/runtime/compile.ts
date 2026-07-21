@@ -5,15 +5,42 @@ export const DONE_STATE = "__done";
 /** Synthetic final state reached when a node fails. */
 export const ERROR_STATE = "__error";
 
+/** Suffix for a Classify node's synthetic "running the classifier" state. */
+export function classifyRunState(nodeId: string): string {
+  return `${nodeId}::classify`;
+}
+
+/** Entry action that emits a node-transition frame (drives active-node highlight). */
+export interface EmitTransitionAction {
+  type: "emitTransition";
+  params: { nodeId: string };
+}
+
+/** Guard matching the classifier's returned label against a branch. */
+export interface MatchesLabelGuard {
+  type: "matchesLabel";
+  params: { label: string };
+}
+
+/** A post-`runNode` transition. A missing `guard` is an unconditional route. */
+export interface CompiledTransition {
+  target: string;
+  guard?: MatchesLabelGuard;
+}
+
 export interface CompiledInvoke {
   src: "runNode";
   input: { node: FlowNode };
-  onDone: { target: string };
+  /** Single object for auto-advance nodes; ordered array for guarded routing. */
+  onDone: CompiledTransition | CompiledTransition[];
   onError: { target: string };
 }
 
 export interface CompiledState {
+  entry?: EmitTransitionAction;
   invoke?: CompiledInvoke;
+  /** Present on Classify nodes: wait for one user message, then run the classifier. */
+  on?: { USER_MESSAGE: { target: string } };
   type?: "final";
 }
 
@@ -30,18 +57,62 @@ export interface CompiledFlow {
 /**
  * Translate a validated flow document into an XState machine config.
  *
- * Each node becomes a state that invokes the `runNode` actor (which emits the
- * node's output). On completion it advances along the node's single outgoing
- * edge, or to {@link DONE_STATE} if the node is terminal (any node type may be
- * terminal — not just Escalate). Pure and side-effect free.
+ * Every node's state emits a node-transition on entry (for highlighting). A
+ * Message node then invokes `runNode` and auto-advances along its single
+ * outgoing edge. A Classify node waits for one user message, then invokes
+ * `runNode` (which returns the classified label) and routes to the edge whose
+ * label matches — falling through to the mandatory fallback edge when nothing
+ * matches. Any node with no outgoing edge routes to {@link DONE_STATE} (any node
+ * type may be terminal). Pure and side-effect free.
  */
 export function compileFlow(flow: FlowDocument): CompiledFlow {
   const states: Record<string, CompiledState> = {};
 
   for (const node of flow.nodes) {
     const outgoing = flow.edges.filter((edge) => edge.source === node.id);
-    const target = outgoing[0]?.target ?? DONE_STATE;
 
+    if (node.type === "classify") {
+      const runState = classifyRunState(node.id);
+      const fallbackTarget =
+        outgoing.find((edge) => edge.isFallback)?.target ?? DONE_STATE;
+
+      // One guarded route per label that has a wired (non-fallback) edge, in
+      // label order, with the unconditional fallback last.
+      const routes: CompiledTransition[] = [];
+      for (const label of node.data.labels) {
+        const edge = outgoing.find((e) => !e.isFallback && e.label === label);
+        if (edge) {
+          routes.push({
+            target: edge.target,
+            guard: { type: "matchesLabel", params: { label } },
+          });
+        }
+      }
+      routes.push({ target: fallbackTarget });
+
+      // The waiting state has no invoke, so its entry action fires normally and
+      // highlights the node while it waits for the user's message. `runNode`
+      // (invoked in the run state) then does the classification silently.
+      states[node.id] = {
+        entry: { type: "emitTransition", params: { nodeId: node.id } },
+        on: { USER_MESSAGE: { target: runState } },
+      };
+      states[runState] = {
+        invoke: {
+          src: "runNode",
+          input: { node },
+          onDone: routes,
+          onError: { target: ERROR_STATE },
+        },
+      };
+      continue;
+    }
+
+    // Message (and any future auto-advance node): run, then take the single
+    // edge. `runNode` emits the node-transition itself so the highlight lands
+    // before the streamed tokens (XState runs invoked actors before entry
+    // actions, so an entry action can't guarantee that ordering here).
+    const target = outgoing[0]?.target ?? DONE_STATE;
     states[node.id] = {
       invoke: {
         src: "runNode",

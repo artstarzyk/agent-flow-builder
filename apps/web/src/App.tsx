@@ -70,22 +70,55 @@ function Editor({ initialFlow }: { initialFlow: FlowDocument }) {
 
   const selectedNode = displayNodes.find((n) => n.id === selectedId) ?? null;
 
+  const addNode = (node: EditorNode) => {
+    setNodes((prev) => [...prev, node]);
+    if (nodes.length === 0) setStartNodeId(node.id);
+  };
+
   const handleAddNode = () => {
     const id = `node-${Date.now()}`;
-    const newNode: EditorNode = {
+    addNode({
       id,
       type: "message",
       position: { x: 120 + nodes.length * 40, y: 120 + nodes.length * 40 },
-      data: { text: "New message", isStart: false, isActive: false },
-    };
-    setNodes((prev) => [...prev, newNode]);
-    if (nodes.length === 0) setStartNodeId(id);
+      data: {
+        nodeType: "message",
+        text: "New message",
+        labels: [],
+        isStart: false,
+        isActive: false,
+      },
+    });
+  };
+
+  const handleAddClassifyNode = () => {
+    const id = `node-${Date.now()}`;
+    addNode({
+      id,
+      type: "classify",
+      position: { x: 120 + nodes.length * 40, y: 120 + nodes.length * 40 },
+      data: {
+        nodeType: "classify",
+        text: "",
+        labels: ["intent_a", "intent_b"],
+        isStart: false,
+        isActive: false,
+      },
+    });
   };
 
   const handleChangeText = (nodeId: string, text: string) => {
     setNodes((prev) =>
       prev.map((n) =>
         n.id === nodeId ? { ...n, data: { ...n.data, text } } : n,
+      ),
+    );
+  };
+
+  const handleChangeLabels = (nodeId: string, labels: string[]) => {
+    setNodes((prev) =>
+      prev.map((n) =>
+        n.id === nodeId ? { ...n, data: { ...n.data, labels } } : n,
       ),
     );
   };
@@ -162,9 +195,11 @@ function Editor({ initialFlow }: { initialFlow: FlowDocument }) {
           onChangeName={setFlowName}
           selectedNode={selectedNode}
           onChangeText={handleChangeText}
+          onChangeLabels={handleChangeLabels}
           onSetStart={setStartNodeId}
           onDeleteNode={handleDeleteNode}
           onAddNode={handleAddNode}
+          onAddClassifyNode={handleAddClassifyNode}
           onSave={handleSave}
           saving={saving}
           saveErrors={saveErrors}

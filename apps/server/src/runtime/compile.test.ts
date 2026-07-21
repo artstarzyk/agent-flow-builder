@@ -1,9 +1,38 @@
 import { describe, expect, it } from "vitest";
 import type { FlowDocument } from "@agent-flow-builder/shared";
-import { compileFlow, DONE_STATE, ERROR_STATE } from "./compile.js";
+import {
+  classifyRunState,
+  compileFlow,
+  DONE_STATE,
+  ERROR_STATE,
+  type CompiledTransition,
+} from "./compile.js";
 
 function messageNode(id: string, text: string): FlowDocument["nodes"][number] {
   return { id, type: "message", position: { x: 0, y: 0 }, data: { text } };
+}
+
+function classifyNode(
+  id: string,
+  labels: string[],
+): FlowDocument["nodes"][number] {
+  return { id, type: "classify", position: { x: 0, y: 0 }, data: { labels } };
+}
+
+/** Narrow a possibly-array `onDone` to a single transition. */
+function single(
+  onDone: CompiledTransition | CompiledTransition[],
+): CompiledTransition {
+  if (Array.isArray(onDone)) throw new Error("expected a single transition");
+  return onDone;
+}
+
+/** Narrow a possibly-single `onDone` to the ordered transition array. */
+function routes(
+  onDone: CompiledTransition | CompiledTransition[],
+): CompiledTransition[] {
+  if (!Array.isArray(onDone)) throw new Error("expected transition array");
+  return onDone;
 }
 
 describe("compileFlow", () => {
@@ -28,9 +57,10 @@ describe("compileFlow", () => {
       edges: [{ id: "e", source: "a", target: "b" }],
     };
     const compiled = compileFlow(flow);
-    expect(compiled.states["a"]?.invoke?.onDone.target).toBe("b");
-    expect(compiled.states["a"]?.invoke?.src).toBe("runNode");
-    expect(compiled.states["a"]?.invoke?.input.node.id).toBe("a");
+    const invoke = compiled.states["a"]?.invoke;
+    expect(single(invoke!.onDone).target).toBe("b");
+    expect(invoke?.src).toBe("runNode");
+    expect(invoke?.input.node.id).toBe("a");
   });
 
   it("routes a terminal node (no outgoing edge) to the done state", () => {
@@ -42,7 +72,7 @@ describe("compileFlow", () => {
       edges: [],
     };
     const compiled = compileFlow(flow);
-    expect(compiled.states["a"]?.invoke?.onDone.target).toBe(DONE_STATE);
+    expect(single(compiled.states["a"]!.invoke!.onDone).target).toBe(DONE_STATE);
     expect(compiled.states[DONE_STATE]?.type).toBe("final");
     expect(compiled.states[ERROR_STATE]?.type).toBe("final");
   });
@@ -57,5 +87,89 @@ describe("compileFlow", () => {
     };
     const compiled = compileFlow(flow);
     expect(compiled.states["a"]?.invoke?.onError.target).toBe(ERROR_STATE);
+  });
+
+  describe("classify nodes", () => {
+    // Message → Classify → (refund | billing) + fallback.
+    const flow: FlowDocument = {
+      id: "f",
+      name: "f",
+      startNodeId: "start",
+      nodes: [
+        messageNode("start", "Hi"),
+        classifyNode("c", ["refund", "billing"]),
+        messageNode("refundNode", "Refunds"),
+        messageNode("billingNode", "Billing"),
+        messageNode("fallbackNode", "Human"),
+      ],
+      edges: [
+        { id: "e0", source: "start", target: "c" },
+        { id: "e1", source: "c", target: "refundNode", label: "refund" },
+        { id: "e2", source: "c", target: "billingNode", label: "billing" },
+        { id: "e3", source: "c", target: "fallbackNode", isFallback: true },
+      ],
+    };
+
+    it("waits for a user message before running the classifier", () => {
+      const compiled = compileFlow(flow);
+      const state = compiled.states["c"];
+      // The waiting state does not invoke — it only transitions on input, and
+      // highlights itself on entry.
+      expect(state?.invoke).toBeUndefined();
+      expect(state?.entry).toEqual({
+        type: "emitTransition",
+        params: { nodeId: "c" },
+      });
+      expect(state?.on?.USER_MESSAGE.target).toBe(classifyRunState("c"));
+    });
+
+    it("compiles one guarded route per wired label plus a fallback last", () => {
+      const compiled = compileFlow(flow);
+      const routed = routes(
+        compiled.states[classifyRunState("c")]!.invoke!.onDone,
+      );
+      expect(routed).toEqual([
+        {
+          target: "refundNode",
+          guard: { type: "matchesLabel", params: { label: "refund" } },
+        },
+        {
+          target: "billingNode",
+          guard: { type: "matchesLabel", params: { label: "billing" } },
+        },
+        { target: "fallbackNode" },
+      ]);
+    });
+
+    it("routes an unwired label straight to the fallback", () => {
+      // "billing" has no edge, so only "refund" gets a guarded route.
+      const partial: FlowDocument = {
+        ...flow,
+        edges: [
+          { id: "e0", source: "start", target: "c" },
+          { id: "e1", source: "c", target: "refundNode", label: "refund" },
+          { id: "e3", source: "c", target: "fallbackNode", isFallback: true },
+        ],
+      };
+      const routed = routes(
+        compileFlow(partial).states[classifyRunState("c")]!.invoke!.onDone,
+      );
+      expect(routed.map((r) => r.target)).toEqual(["refundNode", "fallbackNode"]);
+      expect(routed.at(-1)?.guard).toBeUndefined();
+    });
+
+    it("falls back to the done state when no fallback edge exists", () => {
+      const noFallback: FlowDocument = {
+        ...flow,
+        edges: [
+          { id: "e0", source: "start", target: "c" },
+          { id: "e1", source: "c", target: "refundNode", label: "refund" },
+        ],
+      };
+      const routed = routes(
+        compileFlow(noFallback).states[classifyRunState("c")]!.invoke!.onDone,
+      );
+      expect(routed.at(-1)).toEqual({ target: DONE_STATE });
+    });
   });
 });

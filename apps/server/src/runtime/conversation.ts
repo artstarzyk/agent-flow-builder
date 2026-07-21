@@ -20,25 +20,40 @@ function tokenize(text: string): string[] {
   return text.match(/\S+\s*/g) ?? (text.length > 0 ? [text] : []);
 }
 
+/** Mutable per-conversation state threaded into node execution. */
+interface ConversationState {
+  /** Text of the most recent user message, consumed by wait-for-input nodes. */
+  lastMessage: string;
+}
+
 /**
  * Runs a single node's behaviour, emitting the appropriate WS frames. Message
- * nodes emit their fixed text and resolve immediately (auto-advance). Later node
- * types (classify/answer/escalate) plug in here.
+ * nodes emit their fixed text (auto-advance). Classify nodes classify the last
+ * user message and return the label — the machine's guarded routing does the
+ * rest. The returned value becomes the invoked actor's `output`. Later node
+ * types (answer/escalate) plug in here.
  */
 async function runNode(
   node: FlowNode,
   emit: EmitFn,
-  _llm: LlmProvider,
-): Promise<void> {
-  emit({ type: "node_transition", nodeId: node.id });
-
+  llm: LlmProvider,
+  state: ConversationState,
+): Promise<string | undefined> {
   switch (node.type) {
     case "message": {
+      emit({ type: "node_transition", nodeId: node.id });
       for (const token of tokenize(node.data.text)) {
         emit({ type: "bot_token", nodeId: node.id, token });
       }
       emit({ type: "bot_message_end", nodeId: node.id });
-      break;
+      return undefined;
+    }
+    case "classify": {
+      // The node was already highlighted by the waiting state's entry action.
+      return llm.classify({
+        message: state.lastMessage,
+        labels: node.data.labels,
+      });
     }
   }
 }
@@ -76,17 +91,33 @@ export function createConversation(opts: {
   };
 
   const config = compileFlow(opts.flow);
+  const state: ConversationState = { lastMessage: "" };
 
   const machine = createMachine(
     // The compiled config is structurally an XState machine config, but its
     // shape is opaque to XState's generics; bridge it through `unknown`.
     config as unknown as Parameters<typeof createMachine>[0],
   ).provide({
+    actions: {
+      // Emitted on entry to a node's state — a Classify node while it waits for
+      // input — so the canvas highlight tracks the live conversation. Params are
+      // typed `unknown` because the config is bridged past XState's generics.
+      emitTransition: (_args, params) => {
+        const { nodeId } = params as { nodeId: string };
+        emit({ type: "node_transition", nodeId });
+      },
+    },
+    guards: {
+      // The invoked classifier's returned label is on `event.output`.
+      matchesLabel: ({ event }, params) =>
+        (event as { output?: string }).output ===
+        (params as { label: string }).label,
+    },
     actors: {
       runNode: fromPromise(
         async ({ input }: { input: { node: FlowNode } }) => {
           try {
-            await runNode(input.node, emit, opts.llm);
+            return await runNode(input.node, emit, opts.llm, state);
           } catch (err) {
             emit({
               type: "error",
@@ -119,6 +150,9 @@ export function createConversation(opts: {
     id: opts.id,
     send(frame) {
       if (frame.type === "user_message") {
+        // Record before dispatching so a Classify node's run state, which the
+        // USER_MESSAGE transition enters, classifies this exact message.
+        state.lastMessage = frame.text;
         actor.send({ type: "USER_MESSAGE", text: frame.text });
       }
     },
