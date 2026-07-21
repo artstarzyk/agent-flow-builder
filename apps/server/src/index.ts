@@ -9,7 +9,7 @@ import {
   type FlowDocument,
 } from "@agent-flow-builder/shared";
 import { FaqStore, FlowStore } from "./store.js";
-import { MockLlmProvider, type LlmProvider } from "./llm/provider.js";
+import { createLlmProvider, type LlmProvider } from "./llm/provider.js";
 import {
   createConversation,
   type Conversation,
@@ -25,7 +25,7 @@ export interface BuildAppDeps {
 export async function buildApp(deps: BuildAppDeps = {}) {
   const store = deps.store ?? new FlowStore();
   const faqStore = deps.faqStore ?? new FaqStore();
-  const llm = deps.llm ?? new MockLlmProvider();
+  const llm = deps.llm ?? createLlmProvider();
 
   const app = Fastify({ logger: true });
   await app.register(websocket);
@@ -130,6 +130,14 @@ export async function buildApp(deps: BuildAppDeps = {}) {
 // Start the server unless imported by a test.
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1]);
 if (isMain) {
+  // Load a repo-root `.env` if present so a documented ANTHROPIC_API_KEY is
+  // picked up without exporting it manually. Missing file is fine (the mock
+  // provider runs), so swallow the error rather than requiring a `.env`.
+  try {
+    process.loadEnvFile(new URL("../../../.env", import.meta.url));
+  } catch {
+    // No .env file — run with whatever is already in the environment.
+  }
   const app = await buildApp();
   const port = Number(process.env["PORT"] ?? 3001);
   app.listen({ port, host: "0.0.0.0" }).catch((err: unknown) => {

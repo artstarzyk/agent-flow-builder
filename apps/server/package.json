@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@agent-flow-builder/shared": "workspace:*",
+    "@anthropic-ai/sdk": "^0.112.3",
     "@fastify/websocket": "^11.0.2",
     "fastify": "^5.10.0",
     "xstate": "^5.22.1"
