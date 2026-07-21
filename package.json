@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
+    "test:e2e": "pnpm --filter @agent-flow-builder/e2e run test:e2e",
     "format": "prettier --check .",
     "format:write": "prettier --write ."
   },
@@ -20,6 +21,7 @@
     "@eslint/js": "^10.0.1",
     "eslint": "^10.7.0",
     "prettier": "^3.9.6",
+    "tsx": "^4.23.1",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.65.0",
     "vitest": "^4.1.10"

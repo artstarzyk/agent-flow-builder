@@ -39,6 +39,7 @@ function TypeBadge({ label }: { label: string }) {
 function MessageNode({ data, selected }: NodeProps<EditorNode>) {
   return (
     <div
+      data-node-type="message"
       className={`rounded-lg border-2 bg-white px-3 py-2 shadow-sm min-w-[160px] max-w-[220px] ${nodeBorder(data.isActive, selected)}`}
     >
       <Handle type="target" position={Position.Top} />
@@ -57,6 +58,7 @@ function AnswerNode({ data, selected }: NodeProps<EditorNode>) {
   // advances along its single outgoing edge — so plain target/source handles.
   return (
     <div
+      data-node-type="answer"
       className={`rounded-lg border-2 bg-white px-3 py-2 shadow-sm min-w-[160px] max-w-[220px] ${nodeBorder(data.isActive, selected)}`}
     >
       <Handle type="target" position={Position.Top} />
@@ -75,6 +77,7 @@ function EscalateNode({ data, selected }: NodeProps<EditorNode>) {
   // target handle but no source handle (no outgoing edges).
   return (
     <div
+      data-node-type="escalate"
       className={`rounded-lg border-2 bg-white px-3 py-2 shadow-sm min-w-[160px] max-w-[220px] ${nodeBorder(data.isActive, selected)}`}
     >
       <Handle type="target" position={Position.Top} />
@@ -98,6 +101,7 @@ function ClassifyNode({ data, selected }: NodeProps<EditorNode>) {
   ];
   return (
     <div
+      data-node-type="classify"
       className={`rounded-lg border-2 bg-white px-3 pt-2 pb-6 shadow-sm min-w-[180px] max-w-[240px] ${nodeBorder(data.isActive, selected)}`}
     >
       <Handle type="target" position={Position.Top} />
